@@ -1,17 +1,19 @@
 // What the tests of the whole share besides `/v1/testing`'s `testServer`: the probe's directory (a plugin under test
 // that drives a session's worker), the agents probe's (the route's `SessionAccess` as a test sets it, in the sessions
-// plugin's place), a test person and letting a principal in on a session (`letIn`), a single-file worker plugin
-// serving one value (`constantPlugin`), a single-file server plugin contributing a script of a page with no sign-in
+// plugin's place), a test person and letting a principal in on a session (`letIn`), a single-file worker plugin serving
+// one value (`constantPlugin`), a single-file server plugin contributing a script of a page with no sign-in
 // (`scriptPlugin`) and the page's HTML (`pageHtml`), a server starting in the test's process with the server's own
 // facets (`starting`) and a facet holding its start (`held`), and for launched processes (the command's and the
-// release's tests, the bench) a foreground `p4 server` (`launch`), a process's children (`childrenOf`), whether a
-// process lives (`alive`) and when it started (`startOf`, to kill only that one).
+// release's tests, the bench) a foreground `p4 server` (`launch`, `launchPi`), a process's children (`childrenOf`),
+// whether a process lives (`alive`) and when it started (`startOf`, to kill only that one), and a temporary home short
+// enough for a Pi's sockets (`temporaryHome`) with an environment for it (`homeEnv`, `withoutXdg`), and a file
+// written with its folders (`written`).
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -28,9 +30,39 @@ import {
 } from "@earendil-works/p4/v1";
 import { callerKey } from "@earendil-works/p4/v1/server";
 import { ids } from "@earendil-works/p4/v1/testing";
+import { inOneDirectory, XDG_VARIABLES } from "../src/files.ts";
 import { PLUGINS, WORKER } from "../src/install.ts";
 import { SERVER_MODULE, type ServerEnd, type ServerError, startServer } from "../src/server.ts";
 import { ProbeAgents } from "./plugins/probe/contract.ts";
+
+/**
+ * A new temporary home (a real path) named `prefix…`, where a Pi's data directory `~/.local/share/pi/<name>` leaves its
+ * sockets room: on macOS in `/tmp`, since its own temporary folder (`/private/var/folders/…/T`, 57 bytes) leaves
+ * `supervisor.sock` too few of the 103 bytes a socket path may have.
+ */
+export async function temporaryHome(prefix: string): Promise<string> {
+	return realpath(await mkdtemp(join(process.platform === "darwin" ? "/tmp" : tmpdir(), prefix)));
+}
+
+/** Writes `text` to `path`, its folders made first. */
+export async function written(path: string, text: string): Promise<void> {
+	await mkdir(dirname(path), { recursive: true });
+	await writeFile(path, text);
+}
+
+/**
+ * This process's environment with the home `home` and no `XDG_VARIABLES`, for `p4` launched on a temporary home: the
+ * machine's own XDG directories are never touched.
+ */
+export function homeEnv(home: string): NodeJS.ProcessEnv {
+	return withoutXdg({ ...process.env, HOME: home });
+}
+
+/** `env` with its `XDG_VARIABLES` removed (`process.env` itself too: a test's process then uses its home's defaults). */
+export function withoutXdg(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	for (const name of Object.values(XDG_VARIABLES)) delete env[name];
+	return env;
+}
 
 /** The probe (`test/plugins/probe/`): a test server's plugin under test (`testServer({ plugins: [PROBE] })`). */
 export const PROBE = fileURLToPath(new URL("./plugins/probe/", import.meta.url));
@@ -104,9 +136,10 @@ export type Launched = {
 };
 
 /**
- * Launches `p4 server` on `dataDir` on a free port, `command` being Node's arguments that run `p4` (a checkout's
- * `COMMAND`, or an installed release's `p4.js`), with `env` (this process's by default); resolves once it printed its
- * port. `stderr` gets its standard error (this process's by default).
+ * Launches `p4 server` on `dataDir` (`--dir`) on a free port, `command` being Node's arguments that run `p4` (a
+ * checkout's `COMMAND`, or an installed release's `p4.js`), with `env` (this process's by default) but its home in
+ * `dataDir` (`home/`) and no `XDG_VARIABLES`, so nothing of it reaches the machine's own home, its sessions' own
+ * folders included; resolves once it printed its port. `stderr` gets its standard error (this process's by default).
  */
 export async function launch(
 	command: readonly string[],
@@ -114,7 +147,33 @@ export async function launch(
 	env: NodeJS.ProcessEnv = process.env,
 	options: { readonly stderr?: (text: string) => void } = {},
 ): Promise<Launched> {
-	const child = spawn(process.execPath, [...command, "server", "--dir", dataDir, "--port", "0"], {
+	const home = join(dataDir, "home");
+	await mkdir(home, { recursive: true, mode: 0o700 });
+	return launchWith(command, ["--dir", dataDir], dataDir, withoutXdg({ ...env, HOME: home }), options);
+}
+
+/**
+ * Launches `p4 server` as `launch` does, on the Pi named `name` (`--pi`) of the home in `env`, whose data directory
+ * is `dataDir`.
+ */
+export function launchPi(
+	command: readonly string[],
+	name: string,
+	dataDir: string,
+	env: NodeJS.ProcessEnv,
+): Promise<Launched> {
+	return launchWith(command, ["--pi", name], dataDir, env, {});
+}
+
+/** Launches `p4 server` with the options `pi` that name the Pi whose data directory is `dataDir` (see `launch`). */
+async function launchWith(
+	command: readonly string[],
+	pi: readonly string[],
+	dataDir: string,
+	env: NodeJS.ProcessEnv,
+	options: { readonly stderr?: (text: string) => void },
+): Promise<Launched> {
+	const child = spawn(process.execPath, [...command, "server", ...pi, "--port", "0"], {
 		stdio: ["ignore", "pipe", options.stderr === undefined ? "inherit" : "pipe"],
 		env,
 	});
@@ -248,7 +307,9 @@ export async function starting(
 	const errors: ServerError[] = [];
 	const started = startServer(
 		{
-			dataDir,
+			dirs: inOneDirectory(dataDir),
+			// Never the machine's own work root.
+			workRoot: join(dataDir, "work"),
 			roots: [
 				{ path: builtIn, required: true },
 				{ path: root, required: false },

@@ -158,8 +158,12 @@ export { SessionAccess } from "./session-access.ts";
 
 /** The server's process values, for plugins: what only the base has. */
 export type ServerRuntime = {
-	/** The Pi's data directory (a real path, private). */
+	/** The Pi's data directory (a real path, private): its stores, sign-ins and sockets. */
 	readonly dataDir: string;
+	/** The Pi's state directory (a real path, private): the background server's log. */
+	readonly stateDir: string;
+	/** The Pi's cache directory (a real path, private): what can be made again, such as Node's compile cache. */
+	readonly cacheDir: string;
 	/**
 	 * Where sessions work when they name no folder, outside the data directory: each Pi in `<workRoot>/<Pi's id>`, a
 	 * folder per session there, so Pis on one machine never share one.

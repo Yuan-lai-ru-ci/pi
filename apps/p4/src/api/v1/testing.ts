@@ -34,6 +34,7 @@ import type { ApplyResult, ServerRuntime, WorkerState } from "@earendil-works/p4
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { API, callerKey, KINDS, type P4Principal, SERVER, workerPrincipal } from "../../app.ts";
+import { inOneDirectory, type PiDirs } from "../../files.ts";
 import { idlePluginsView } from "../../idle-plugins-view.ts";
 import { INSTALLED, PLUGINS, WORKER } from "../../install.ts";
 import { PluginFailures } from "../../plugin-failures.ts";
@@ -94,11 +95,12 @@ export async function testPlugin(
 	facet: TestedFacet,
 	context: Context,
 ): Promise<TestedPlugin<P4Principal>> {
-	// The test's own folder: its directory and its work root inside, so its close removes only what it made. A real
-	// path, as `ServerRuntime.dataDir` promises (on macOS the temporary folder is behind a link).
+	// The test's own folder: its directories and its work root inside, so its close removes only what it made. Real
+	// paths, private, as `ServerRuntime` promises (on macOS the temporary folder is behind a link).
 	const own = await realpath(await mkdtemp(join(tmpdir(), "p4-test-plugin-")));
-	const dir = join(own, "data");
-	await mkdir(dir, { mode: 0o700 });
+	const dirs = testDirs(own);
+	for (const made of [dirs.data, dirs.state, dirs.cache]) await mkdir(made, { mode: 0o700 });
+	const dir = dirs.data;
 	let server: Host<P4Principal> | undefined;
 	// A worker's processor, as a real worker has one (nothing of it loads before its first image); a server has none.
 	const worker = facet.kind === "worker" ? { facet, images: await createNodePiImages({ worker: false }) } : undefined;
@@ -120,7 +122,7 @@ export async function testPlugin(
 				platform: KINDS[facet.kind].platform,
 				stubs: facet.stubs ?? [],
 				hostStubs: (tested, store) => {
-					if (worker === undefined) return serverStubs(tested, store, dir, join(own, "work"), context);
+					if (worker === undefined) return serverStubs(tested, store, dirs, join(own, "work"), context);
 					if (worker.facet.server !== undefined)
 						server = standInServer(tested, worker.facet.session, worker.facet.server, context);
 					return workerStubs(worker.facet, tested, store, dir, worker.images);
@@ -169,8 +171,17 @@ function standInServer(
 	return server;
 }
 
+/**
+ * A `testPlugin`'s directories in its folder `own`: the state and cache directories apart from the data directory, so
+ * a test tells them apart; the config is the data directory's, as with `--dir` (only the base reads it).
+ */
+function testDirs(own: string): PiDirs {
+	const data = join(own, "data");
+	return { config: data, data, state: join(own, "state"), cache: join(own, "cache") };
+}
+
 /** The base's facet of the server on the test's host, with a runtime whose server does not listen. */
-function serverStubs(host: Host<P4Principal>, store: ChordStore, dataDir: string, workRoot: string, context: Context) {
+function serverStubs(host: Host<P4Principal>, store: ChordStore, dirs: PiDirs, workRoot: string, context: Context) {
 	const sessions = host.route(
 		Session,
 		{
@@ -183,7 +194,9 @@ function serverStubs(host: Host<P4Principal>, store: ChordStore, dataDir: string
 	const failures = new PluginFailures();
 	const used = usedRunner(host, context);
 	const runtime: ServerRuntime = {
-		dataDir,
+		dataDir: dirs.data,
+		stateDir: dirs.state,
+		cacheDir: dirs.cache,
 		workRoot,
 		machine: { user: userInfo().username, hostname: hostname() },
 		host,
@@ -354,7 +367,7 @@ async function startTestServer(
 		if (kept !== undefined) await linkBuiltIn(builtIn, options.leaveOut ?? [], kept, context);
 		const server = await startServer(
 			{
-				dataDir,
+				dirs: inOneDirectory(dataDir),
 				workRoot,
 				roots: [
 					// A release's own plugins are installed (D210); a copy a test edits, or a checkout's, is source.

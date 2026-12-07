@@ -9,7 +9,7 @@
 
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir, hostname, userInfo } from "node:os";
+import { hostname, userInfo } from "node:os";
 import { dirname, extname, join } from "node:path";
 import {
 	type Address,
@@ -89,7 +89,7 @@ import { ApplyRecords } from "./apply-records.ts";
 import { Applying } from "./applying.ts";
 import { BaseRecords, type Bases, INSTALLED_BASES } from "./base-code.ts";
 import { CurrentWorkers } from "./current-workers.ts";
-import { openDataDir, openPrivateStore, privateDirectory } from "./files.ts";
+import { defaultWorkRoot, openPiDirs, openPrivateStore, type PiDirs, privateDirectory } from "./files.ts";
 import { WEB_ENTRY } from "./install.ts";
 import { SignInLinks } from "./links.ts";
 import { type ServerAnswer, type ServerStatus, serverSocket, takeSocket } from "./local-socket.ts";
@@ -99,8 +99,9 @@ import { RouteRecovery } from "./route-recovery.ts";
 
 /** What the server's start takes. */
 export type ServerOptions = {
-	readonly dataDir: string;
-	/** Where sessions work by default (`<workRoot>/<Pi's id>/<session id>`); `~/p4-work` unless given. */
+	/** The Pi's directories (`files.ts`): each opened private at the start; the server's own files in `data`. */
+	readonly dirs: PiDirs;
+	/** Where sessions work by default (`<workRoot>/<Pi's id>/<session id>`); `defaultWorkRoot()` unless given. */
 	readonly workRoot?: string;
 	/**
 	 * The plugin roots: p4's built-in one first (`required`: a plugin of it failing fails the start; `installed` in a
@@ -166,7 +167,8 @@ export const SERVER_MODULE = import.meta.filename;
 
 /** Starts the server: resolves once its plugins are loaded and it listens; a failure closes what it opened. */
 export async function startServer(options: ServerOptions, context: Context): Promise<RunningServer> {
-	const dataDir = await openDataDir(options.dataDir);
+	const dirs = await openPiDirs(options.dirs);
+	const dataDir = dirs.data;
 	const answering: Answering = { status: { kind: "starting" }, host: undefined, runner: undefined };
 	const taken = await takeSocket(serverSocket(dataDir), context, (request) => answer(request, answering, context));
 	if (taken.kind === "held") throw new Error(`p4: another server runs on ${dataDir}`);
@@ -352,7 +354,9 @@ export async function startServer(options: ServerOptions, context: Context): Pro
 		let listening: ListenAddress | undefined;
 		const runtime: ServerRuntime = {
 			dataDir,
-			workRoot: options.workRoot ?? join(homedir(), "p4-work"),
+			stateDir: dirs.state,
+			cacheDir: dirs.cache,
+			workRoot: options.workRoot ?? defaultWorkRoot(),
 			machine: { user: userInfo().username, hostname: hostname() },
 			host,
 			store,

@@ -13,14 +13,14 @@ pages, clients    reach everything through the server (WebSocket /chord, a sign-
 session workers   one process per session, host Session({ session }): its own lock, store and worker facets
 ```
 
-Beside them: the **supervisor** (restarts a crashed background server, 1 s doubled per crash in a row, at most 30 s: `src/supervisor.ts:21`), the
+Beside them: the **supervisor** (restarts a crashed background server, 1 s doubled per crash in a row, at most 30 s: `src/supervisor.ts:22`), the
 **`p4` command**, and **code-mode threads** inside a worker.
 
 | `src/` | What |
 | --- | --- |
 | `bin.ts`, `supervisor.ts` | the command (`start`, `server`, `status`, `stop`, `restart`, `apply`, `list`) |
 | `local-socket.ts` | `server.sock`, `supervisor.sock`: each a lock and the command's channel |
-| `files.ts` | the data directory (`~/.pi/p4/<name>` or `--dir`), private modes, `openPrivateStore`, `writePrivate` |
+| `files.ts` | a Pi's directories by kind (`PiDirs`: config, data, state, cache in the XDG base directories, or `--dir`'s one), the default work root, private modes, `openPrivateStore`, `writePrivate` |
 | `server.ts`, `worker.ts` | the bootstraps: socket or session lock, store, host, plugins, the route, `ServerRuntime`, `WorkerRuntime` |
 | `app.ts` | `P4Principal`, `callerKey`, `API`, `KINDS` (facet kinds and their host packages) |
 | `api/v1/ids.ts`, `api/v1/test-ids.ts` | the typed ids (`WorkspaceId`, `SessionId`, `ThingId`, keys, `KindName`, `EpochMs` with `epochNow`, `epochPlus`, `epochOf` and `NO_TIME`, `FolderPath`, `WorkspacePath`, `ViewId`, `PI_WORKSPACE`; target §2) and the tests' `ids` (`/v1/testing`) |
@@ -37,18 +37,28 @@ person's phone and laptop are one caller. What someone may do, being the owner i
 The route to workers (`admitRoute`) lets the server in, never a worker, and a person by `SessionAccess`
 ([sessions.md](sessions.md)).
 
-## The command, its sockets, the data directory
+## The command, its sockets, a Pi's directories
 
-- **Private directory:** every open makes it 0700 (files 0600) and refuses the home directory, a root, another
-  user's, a parent others may change, and a path too long for its sockets.
+- **A Pi's directories** (`files.ts`): config (`pi.json`, the owner's plugin root), data (stores, sign-ins, sockets:
+  `ServerRuntime.dataDir`), state (the log: `stateDir`), cache (`cacheDir`), each `<XDG base>/pi/<name>`, or one
+  directory with `--dir`. On macOS the `XDG_*` variables are not read: the Mac app, started from Finder, would not see
+  them. The supervisor's server opens the real paths the command resolved (`P4_PI_DIRS`), also after a crash. Pis of
+  the earlier layout (`~/.pi/p4/<name>`) move with `scripts/migrate-xdg.ts` (`npm run migrate-xdg`), run once by hand.
+- **Private directories:** every open makes each 0700 (files 0600) and refuses the home directory, a root, another
+  user's, a parent others may change, and for the data directory a path too long for its sockets. The config
+  directory and its plugin root hold code the server runs: one others may write to is refused (the owner checks it);
+  a cache directory others may write to is made again, empty. Data and state are
+  declared hidden from agents by the environments plugin (`MachineHost.hidden`); the config is not, so an agent can
+  work on the owner's plugins (with `--dir` the config is in the data directory, so hidden too).
 - **`server.sock` is taken first:** it is the lock (a second server on the directory fails) and the channel, one JSON
   request and answer. `{ kind: "status" }` answers `ServerStatus` (pid, workers' pids, port, version, `startedAt`);
   `{ kind: "command", name }` runs that entry of `ServerCommands`. The trust boundary is the OS user: no token
   travels. POSIX only.
 - **Taking a socket** renames it into place under Chord's `processLock` guard: two starters after a crash cannot
   both win.
-- **`p4 stop`** asks `stop`; past `--wait` (10 s, `src/bin.ts:69`) it kills the server, supervisor and workers still running.
-- **Failures:** one nobody awaits goes to `reportError` (stderr; `logs/server.log` for a background server).
+- **`p4 stop`** asks `stop`; past `--wait` (10 s, `src/bin.ts:74`) it kills the server, supervisor and workers still running.
+- **Failures:** one nobody awaits goes to `reportError` (stderr; `<state directory>/logs/server.log` for a background
+  server).
   `storage_failed` closes the server, which exits non-zero; the supervisor starts it again.
 
 A command is a plugin's contribution, never the base's (the control plugin's):
@@ -81,7 +91,7 @@ contribute(host, controlPlugin.id("stop"), (self) => {
 - **The worker** takes its session's `processLock` before it opens its store, so a successor waits for the previous
   worker's exit. It says `locked`, `ready`, `reloaded` (control messages beside the link's frames on IPC,
   `src/api/v1/control.ts`). Stopping, it closes its host, then its store, and exits within 3 s (`FORCED_EXIT_MS`, `src/worker.ts:27`).
-- **Idle:** the runner's worker facet calls `close` after `idleMs` (5 min, `src/server.ts:162`; 300 ms under
+- **Idle:** the runner's worker facet calls `close` after `idleMs` (5 min, `src/server.ts:163`; 300 ms under
   `testServer`) with no references, calls, jobs or lingering objects and a `WorkerBusy` sum of 0. `end()` runs the
   `atEnd` steps, then closes; an ending worker takes no reload.
 - **The exit counts** once its link closed and the commits its calls queued settled. Runners report each worker's
@@ -135,8 +145,8 @@ The base's own tests in `test/` add:
 | `npm run release:p4:local -- --out /tmp/p4-release --force` (repository root) | the installed package, a third-party plugin on the installed API |
 | `test/apply.test.ts` with `copyApp` (`test/copied.ts`) | a copy of p4 as `p4 server`, its base files edited, applied |
 
-Helpers: `test/support.ts` (`PROBE`, `AGENTS_PROBE` with `letIn` and `WITHOUT_SESSIONS`, `ANN`, `launch`,
-`childrenOf`), `test/until.ts` (`within`, `eventually`, `collected`), `test/mutate.ts` (the mutation check; the base's own rules in `test/mutations.ts`).
+Helpers: `test/support.ts` (`PROBE`, `AGENTS_PROBE` with `letIn` and `WITHOUT_SESSIONS`, `ANN`, `launch`, `launchPi`,
+`childrenOf`, `temporaryHome`, `homeEnv`, `withoutXdg`), `test/until.ts` (`within`, `eventually`, `collected`), `test/mutate.ts` (the mutation check; the base's own rules in `test/mutations.ts`).
 
 Test what a plugin contributes to the base at the lowest tier that runs it: a command from its registry, as
 `plugins/sign-in/test/owner.test.ts` does
@@ -229,27 +239,27 @@ refused a hard link. A process says its state over IPC or a marker file; a priva
 
 Under `apps/p4/`:
 
-- `src/server.ts:583-608` `serverCoreFacet`: serving registries: one value, first wins with a reported conflict, a
+- `src/server.ts:587-612` `serverCoreFacet`: serving registries: one value, first wins with a reported conflict, a
   list in plugin order, keyed by name.
-- `src/server.ts:610-647` `linkOpened`, `disposerOf`, `isolated`: each plugin's hook on its own; a disposer that
+- `src/server.ts:614-651` `linkOpened`, `disposerOf`, `isolated`: each plugin's hook on its own; a disposer that
   keeps no request.
-- `src/server.ts:656-663` `admitRoute`; `src/api/v1/admit-by-session-access.ts:26-50` `admitBySessionAccess`: live
+- `src/server.ts:660-667` `admitRoute`; `src/api/v1/admit-by-session-access.ts:26-50` `admitBySessionAccess`: live
   admission over `SessionAccess`.
-- `src/server.ts:466-492` `usedRunner` (recomposed only on an identity change; `next` waits with `until`);
-  `:518-528` `closeAll` (last first, each runs, one `AggregateError`).
+- `src/server.ts:470-496` `usedRunner` (recomposed only on an identity change; `next` waits with `until`);
+  `:522-532` `closeAll` (last first, each runs, one `AggregateError`).
 - `src/worker.ts:175-186` `workerRuntime` (the process values with their ending); `:193-221` `workerEnding` (latch,
   `allSettled`, then `close`); `:236-241` `workerCoreFacet`.
 - `src/current-workers.ts`; `src/followed-value.ts` (a `self.follow` source); `src/app.ts:13-17`, `:75-84`.
 - `src/api/v1/index.ts:232-241` `contribute`, `:249-270` `until`.
-- Contracts to cite per field: `src/api/v1/server.ts:153-223` (`ServerRuntime`), `:285-373` (runner, wraps),
-  `:427-442` (tokens); `src/api/v1/worker.ts:132-185`; `src/api/v1/session-access.ts`, `check-value.ts`,
+- Contracts to cite per field: `src/api/v1/server.ts:153-227` (`ServerRuntime`), `:289-377` (runner, wraps),
+  `:431-446` (tokens); `src/api/v1/worker.ts:132-185`; `src/api/v1/session-access.ts`, `check-value.ts`,
   `chord-scope.ts`.
-- The server's start: `src/server.ts:305-329` (the route), `:353-377` (`ServerRuntime`), `:378-389` (core facets).
-- Tests: `test/until.ts`; `src/api/v1/testing.ts:92-144` (`testPlugin`), `:256-443` (`testServer`).
+- The server's start: `src/server.ts:307-331` (the route), `:355-381` (`ServerRuntime`), `:382-393` (core facets).
+- Tests: `test/until.ts`; `src/api/v1/testing.ts:93-146` (`testPlugin`), `:269-456` (`testServer`).
 
 ## Don't copy
 
-- `src/api/v1/testing.ts:173-207` and `test/topology.ts:168-188` build the server's runtime value `src/server.ts`
+- `src/api/v1/testing.ts:184-220` and `test/topology.ts:170-192` build the server's runtime value `src/server.ts`
   builds: the same lines three times. A worker's is `workerRuntime` (`src/worker.ts`).
 - `src/route-recovery.ts:28-35`: five booleans where a tagged state belongs.
 - `src/server.ts` `startServer` (230 lines): a map of the start, not a model of function size.

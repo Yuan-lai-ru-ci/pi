@@ -15,7 +15,7 @@ INFOPLIST_KEY_NSMicrophoneUsageDescription = Pages of your Pi use the microphone
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
 
-// Not sandboxed: the app reaches the Pi's socket in ~/.pi/p4. The sandbox and the hardened runtime come with their
-// entitlements (ERNDL-1087).
+// Not sandboxed: the app reaches the Pi's socket in ~/.local/share/pi. The sandbox and the hardened runtime come with
+// their entitlements (ERNDL-1087).
 ENABLE_APP_SANDBOX = NO
 ENABLE_HARDENED_RUNTIME = NO

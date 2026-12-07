@@ -1,6 +1,6 @@
 // The machine kinds' hosts (`hosts.ts`, target §7, §19): This device's host is the server's own file system with Pi's
-// data folder hidden, reached as the server in Pi by its kind; a thing that is no machine, an id of no thing and a kind
-// without a connector answer none; the first connector by plugin name keeps a kind.
+// data and state folders hidden, reached as the server in Pi by its kind; a thing that is no machine, an id of no thing
+// and a kind without a connector answer none; the first connector by plugin name keeps a kind.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -53,7 +53,7 @@ async function withHosts(test: (t: Awaited<ReturnType<typeof testPlugin>>, pi: W
 }
 
 describe("a machine's host", () => {
-	it("is the server's own file system for This device, Pi's data folder hidden", async () => {
+	it("is the server's own file system for This device, Pi's data and state folders hidden", async () => {
 		await withHosts(async (t, pi) => {
 			const one = await t.host.get(OneThing, { kind: ThisDevice.name }, context);
 			const machine = await until(one.thing, (thing) => thing !== "", within("This device", context));
@@ -61,8 +61,9 @@ describe("a machine's host", () => {
 			const things = await t.host.get(Things, {}, context);
 			const hosts = (await t.host.registry(MachineHosts, context)).value;
 			const host = await reachMachine(things, hosts, pi, machine, context);
-			const { dataDir } = (await t.host.registry(ServerRuntime, context)).value;
-			assert.deepEqual(host?.hidden, [dataDir]);
+			const { dataDir, stateDir } = (await t.host.registry(ServerRuntime, context)).value;
+			assert.notEqual(stateDir, dataDir);
+			assert.deepEqual(host?.hidden, [dataDir, stateDir], "the data and state directories are hidden");
 			const info = await host!.env.fileInfo(dataDir, context);
 			assert.ok(info.ok && info.value.kind === "directory");
 		});

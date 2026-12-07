@@ -1,7 +1,7 @@
 // The environments plugin on the server: the machine interface's owner (its history, `thingInterface`), This device's
 // object (here while its plugin is: `status` always `ready`; the things layer makes its one thing in Pi), and the
 // machine picker's projection (`Machines`, `machines.ts`), the machine kinds' hosts (`MachineHosts`, `hosts.ts`) with
-// This device's: the server's own file system, Pi's data directory hidden.
+// This device's: the server's own file system, Pi's data and state directories hidden.
 
 import { constant, contribute, defineFacet } from "@earendil-works/p4/v1";
 import {
@@ -27,7 +27,8 @@ export default defineFacet((host) => {
 		const env = new NodeExecutionEnv({ cwd: "/" });
 		self.contribute(MachineHosts, {
 			kind: ThisDevice.name,
-			connect: async () => ({ env, hidden: [runtime.value.dataDir] }),
+			// The log can carry what failed: hidden as the data is. The config (the owner's plugins) is not.
+			connect: async () => ({ env, hidden: [runtime.value.dataDir, runtime.value.stateDir] }),
 		});
 	});
 });
