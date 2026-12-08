@@ -1,0 +1,21 @@
+{
+  "name": "@profer/pi-cli",
+  "version": "0.1.0",
+  "description": "Profer Core-backed terminal client based on Pi's interactive terminal stack.",
+  "type": "module",
+  "bin": {
+    "profer-pi": "src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "node --import tsx src/index.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-tui": "1.8.0"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "tsx": "4.19.2"
+  }
+}
